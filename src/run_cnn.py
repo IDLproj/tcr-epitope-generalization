@@ -290,7 +290,9 @@ def main():
         print(f"{metric}: {value:.3f}")
 
     #Save metrics
-    metrics_path = Path("results/metrics/cnn_metrics.json")
+    metrics_path = Path(
+        config["output"].get("metrics", "results/metrics/cnn_metrics.json")
+    )
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(metrics_path, "w") as f:
