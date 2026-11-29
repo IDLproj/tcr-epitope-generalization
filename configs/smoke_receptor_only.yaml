@@ -26,3 +26,4 @@ output:
   checkpoint:     results/smoke/receptor_only.pt
   predictions:    results/smoke/receptor_only.csv
   learning_curve: results/smoke/receptor_only.png
+  metrics: results/smoke/receptor_only.json
