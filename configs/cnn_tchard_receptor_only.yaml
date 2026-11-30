@@ -4,7 +4,7 @@ model:
   kernel_size: 3
   hidden_dim: 64
   dropout: 0.3
-  ablate: tcr
+  ablate: peptide
 
 training:
   batch_size: 64
@@ -22,7 +22,7 @@ data:
   test_path:  splits/tchard/RN/hard/seed0/test.csv
 
 output:
-  checkpoint:     results/checkpoints/cnn_peptide_only_RN_hard_seed0.pt
-  predictions:    results/predictions/cnn_peptide_only_RN_hard_seed0.csv
-  learning_curve: results/figures/cnn_peptide_only_RN_hard_seed0.png
+  checkpoint:     results/checkpoints/cnn_receptor_only_RN_hard_seed0.pt
+  predictions:    results/predictions/cnn_receptor_only_RN_hard_seed0.csv
+  learning_curve: results/figures/cnn_receptor_only_RN_hard_seed0.png
   metrics:        results/metrics/cnn_receptor_only_RN_hard_seed0.json
