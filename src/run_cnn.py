@@ -69,10 +69,31 @@ def load_data(config):
     return train_df, val_df, test_df
 
 
-def make_dataloaders(train_df, val_df, test_df, batch_size):
-    train_dataset = TCREpitopeDataset(train_df)
-    val_dataset = TCREpitopeDataset(val_df)
-    test_dataset = TCREpitopeDataset(test_df)
+def load_esm(config):
+    """
+    Returns (cache, esm_dim) when data.esm_cache is set in the config, else
+    (None, None). The dim comes from the cache rather than the config so a
+    stale config can't silently disagree with the embeddings.
+    """
+    cache_path = config.get("data", {}).get("esm_cache")
+    if not cache_path:
+        return None, None
+
+    from src.esm_features import load_cache
+
+    cache, esm_dim = load_cache(cache_path)
+    print(f"ESM cache: {len(cache)} sequences, dim={esm_dim} ({cache_path})")
+    return cache, esm_dim
+
+
+def make_dataloaders(
+    train_df, val_df, test_df, batch_size, esm_cache=None, esm_dim=None
+):
+    kw = dict(esm_cache=esm_cache, esm_dim=esm_dim)
+
+    train_dataset = TCREpitopeDataset(train_df, **kw)
+    val_dataset = TCREpitopeDataset(val_df, **kw)
+    test_dataset = TCREpitopeDataset(test_df, **kw)
 
     train_loader = DataLoader(
         train_dataset,
@@ -126,7 +147,10 @@ def save_learning_curve(history, output_path):
 # 4. Save predictions
 # --------------------------------------------------
 
-def save_predictions(test_df, probabilities, output_path, setting="full"):
+def save_predictions(
+    test_df, probabilities, output_path, setting="full",
+    model_name="dual_branch_cnn",
+):
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -142,7 +166,7 @@ def save_predictions(test_df, probabilities, output_path, setting="full"):
     predictions_df = test_df[required_columns].copy()
 
     predictions_df["pred"] = probabilities
-    predictions_df["model"] = "dual_branch_cnn"
+    predictions_df["model"] = model_name
     predictions_df["setting"] = setting
 
     predictions_df.to_csv(output_path, index=False)
@@ -213,16 +237,25 @@ def main():
     #Load datasets
     train_df, val_df, test_df = load_data(config)
 
+    #Load the frozen ESM cache when the config asks for one
+    esm_cache, esm_dim = load_esm(config)
+
     #Create DataLoaders
     train_loader, val_loader, test_loader = make_dataloaders(
         train_df,
         val_df,
         test_df,
         batch_size=config["training"]["batch_size"],
+        esm_cache=esm_cache,
+        esm_dim=esm_dim,
     )
 
     #Initialize CNN
-    model = DualBranchCNN(**config["model"])
+    model_config = dict(config["model"])
+    if esm_dim is not None:
+        model_config["esm_dim"] = esm_dim
+
+    model = DualBranchCNN(**model_config)
 
     print("\nModel architecture:")
     print(model)
@@ -269,11 +302,19 @@ def main():
         device=device,
     )
 
+    #a distinct model name keeps baseline and ESM rows separate when
+    #evaluation.py groups by (model, setting)
+    model_name = config["output"].get(
+        "model_name",
+        "dual_branch_cnn_esm" if esm_dim is not None else "dual_branch_cnn",
+    )
+
     predictions_df = save_predictions(
         test_df,
         probabilities,
         config["output"]["predictions"],
         setting=SETTING_NAMES[config["model"].get("ablate")],
+        model_name=model_name,
     )
 
     

@@ -1,0 +1,38 @@
+#Mean-pooled frozen ESM-2 + MLP head.
+#Plan tasks 29/33/34: mean pooling, classifier on concatenated TCR+peptide
+#embeddings. Same split and seed as cnn_tchard_full.yaml so LR / CNN / ESM
+#are all evaluated on identical test rows.
+#
+#Derive the other runs from this file by changing only:
+#  head: linear                 -> task 67 configuration comparison
+#  ablate: peptide              -> task 65 receptor-only ESM
+#  ablate: tcr                  -> peptide-only ESM
+#  RN/hard -> RN/random         -> the leakage contrast
+#and update the output paths to match, or they will overwrite each other.
+
+model:
+  hidden_dim: 256
+  dropout: 0.3
+  head: mlp          #"linear" is logistic regression on the embeddings
+  ablate: null       #"tcr" -> peptide_only, "peptide" -> receptor_only
+  #esm_dim is injected from the cache at runtime
+
+training:
+  batch_size: 128
+  epochs: 30
+  learning_rate: 0.001
+  patience: 5        #real early stopping; the CNN configs use 31, which never fires
+  weight_decay: 0.0001
+  seed: 8
+
+data:
+  train_path: splits/tchard/RN/hard/seed0/train.csv
+  val_path:   splits/tchard/RN/hard/seed0/val.csv
+  test_path:  splits/tchard/RN/hard/seed0/test.csv
+  esm_cache:  cache/esm2_35M.pt
+
+output:
+  checkpoint:     results/checkpoints/esm_mlp_RN_hard_seed0.pt
+  predictions:    results/predictions/esm_mlp_RN_hard_seed0.csv
+  learning_curve: results/figures/esm_mlp_RN_hard_seed0.png
+  metrics:        results/metrics/esm_mlp_RN_hard_seed0.json
