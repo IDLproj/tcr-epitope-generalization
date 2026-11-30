@@ -4,7 +4,7 @@ model:
   kernel_size: 3
   hidden_dim: 64
   dropout: 0.3
-  ablate: peptide
+  ablate: tcr
 
 training:
   batch_size: 64
