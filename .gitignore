@@ -224,3 +224,5 @@ data/raw/
 data/raw/
 splits/tchard/**/*.csv
 
+
+results/smoke/
