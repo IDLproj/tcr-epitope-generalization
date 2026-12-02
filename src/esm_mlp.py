@@ -64,8 +64,12 @@ class ESMPooledDataset(Dataset):
                         f"sequence {seq!r} missing from the ESM cache; "
                         "rebuild the cache over every split"
                     )
-                #cache rows are one-per-residue, so this is a masked mean
-                vectors.append(cache[seq].float().mean(dim=0))
+                vector = cache[seq].float()
+                #a per-residue cache is (L, dim) and needs pooling; a
+                #pre-pooled cache is already (dim,) and must not be touched
+                if vector.dim() == 2:
+                    vector = vector.mean(dim=0)
+                vectors.append(vector)
                 position[seq] = len(vectors) - 1
             index.append(position[seq])
 
@@ -137,3 +141,40 @@ class ESMPooledClassifier(nn.Module):
         combined = torch.cat([tcr, peptide], dim=1)
 
         return self.classifier(combined).squeeze(-1)
+
+
+class FastLoader:
+    """
+    Batches straight out of three in-memory tensors.
+
+    A torch DataLoader over ESMPooledDataset calls __getitem__ once per row
+    and collates dicts in Python - 286k times an epoch - which dominates
+    runtime because the model is only a 960->256->1 MLP. Slicing pre-stacked
+    tensors instead turns minutes per epoch into seconds.
+
+    Yields the same dict keys as the DataLoader it replaces, so
+    src.cnn.train_model and src.cnn.predict work unchanged.
+    """
+
+    def __init__(self, dataset, batch_size, shuffle=False):
+        self.tcr = dataset.tcr_pool[dataset.tcr_index]
+        self.peptide = dataset.pep_pool[dataset.pep_index]
+        self.labels = dataset.labels
+
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.n = len(self.labels)
+
+    def __len__(self):
+        return (self.n + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self):
+        order = torch.randperm(self.n) if self.shuffle else torch.arange(self.n)
+
+        for start in range(0, self.n, self.batch_size):
+            idx = order[start : start + self.batch_size]
+            yield {
+                "tcr": self.tcr[idx],
+                "peptide": self.peptide[idx],
+                "label": self.labels[idx],
+            }

@@ -4,10 +4,10 @@ model:
   head: mlp
   ablate: tcr
 training:
-  batch_size: 128
-  epochs: 30
-  learning_rate: 0.001
-  patience: 5
+  batch_size: 1024
+  epochs: 20
+  learning_rate: 0.002
+  patience: 4
   weight_decay: 0.0001
   seed: 8
 data:

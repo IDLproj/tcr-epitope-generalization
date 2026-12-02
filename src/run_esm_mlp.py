@@ -14,11 +14,9 @@ import argparse
 import json
 from pathlib import Path
 
-from torch.utils.data import DataLoader
-
 from src.cnn import train_model, predict
 from src.esm_features import load_cache
-from src.esm_mlp import ESMPooledClassifier, ESMPooledDataset
+from src.esm_mlp import ESMPooledClassifier, ESMPooledDataset, FastLoader
 from src.run_cnn import (
     SETTING_NAMES,
     evaluate_cnn,
@@ -38,9 +36,9 @@ def make_dataloaders(train_df, val_df, test_df, batch_size, cache, esm_dim):
     ]
 
     return (
-        DataLoader(datasets[0], batch_size=batch_size, shuffle=True),
-        DataLoader(datasets[1], batch_size=batch_size, shuffle=False),
-        DataLoader(datasets[2], batch_size=batch_size, shuffle=False),
+        FastLoader(datasets[0], batch_size=batch_size, shuffle=True),
+        FastLoader(datasets[1], batch_size=batch_size, shuffle=False),
+        FastLoader(datasets[2], batch_size=batch_size, shuffle=False),
     )
 
 
