@@ -25,7 +25,9 @@ from pathlib import Path
 
 import pandas as pd
 import torch
-from transformers import AutoTokenizer, EsmModel
+
+#transformers is imported lazily inside ESMEmbedder so that load_cache(),
+#which only needs torch, works on a machine without it installed
 
 
 #Embedding dim per checkpoint
@@ -43,6 +45,8 @@ class ESMEmbedder:
     """Wraps a frozen ESM-2 model and returns per-residue embeddings."""
 
     def __init__(self, model_name=DEFAULT_MODEL, device=None, half=True):
+        from transformers import AutoTokenizer, EsmModel
+
         self.model_name = model_name
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -66,7 +70,9 @@ class ESMEmbedder:
         residue. The <cls> and <eos> vectors ESM adds are dropped so that
         row i corresponds to residue i of the input string.
         """
-        unique = sorted({s for s in sequences if isinstance(s, str) and s})
+        #str() coerces numpy string scalars (pandas can hand those back) to
+        #plain python str, so cache keys match df lookups and pickle cleanly
+        unique = sorted({str(s) for s in sequences if s and not pd.isna(s)})
         out = {}
 
         for start in range(0, len(unique), batch_size):
@@ -134,9 +140,15 @@ def build_cache(
 
 
 def load_cache(path):
-    """Return (embeddings dict, embedding dim)."""
-    blob = torch.load(path, map_location="cpu")
-    return blob["embeddings"], blob["dim"]
+    """
+    Return (embeddings dict, embedding dim).
+
+    weights_only=False because the file is a dict of metadata plus tensors,
+    not a bare state_dict, and torch >= 2.6 defaults weights_only to True
+    and refuses it. Only load caches this repo's build_cache produced.
+    """
+    blob = torch.load(path, map_location="cpu", weights_only=False)
+    return blob["embeddings"], int(blob["dim"])
 
 
 def main():

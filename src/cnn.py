@@ -26,7 +26,13 @@ SETTING_NAMES = {
 # --------------------------------------------------
 
 class TCREpitopeDataset(Dataset):
-    def __init__(self, dataframe):
+    """
+    Pass esm_cache/esm_dim to add frozen per-residue ESM-2 features; each
+    item then also carries "tcr_esm" (MAXLEN_B3, esm_dim) and "peptide_esm"
+    (MAXLEN_PEP, esm_dim). Leave them None for the original baseline.
+    """
+
+    def __init__(self, dataframe, esm_cache=None, esm_dim=None):
         self.df = dataframe.reset_index(drop=True).copy()
 
         required = {"B3", "peptide", "binder"}
@@ -49,15 +55,75 @@ class TCREpitopeDataset(Dataset):
             self.df["binder"].to_numpy(dtype=np.float32)
         )
 
+        self.use_esm = esm_cache is not None
+        self.esm_dim = esm_dim
+
+        if self.use_esm:
+            if esm_dim is None:
+                raise ValueError("esm_dim is required when esm_cache is given")
+
+            self.tcr_rows, self.tcr_index = self._index_embeddings(
+                self.df["B3"], esm_cache
+            )
+            self.pep_rows, self.pep_index = self._index_embeddings(
+                self.df["peptide"], esm_cache
+            )
+
+    @staticmethod
+    def _index_embeddings(series, cache):
+        """One stored embedding per unique sequence, indexed per row."""
+        rows, position, index = [], {}, []
+
+        for seq in series:
+            if seq not in position:
+                if seq not in cache:
+                    raise KeyError(
+                        f"sequence {seq!r} missing from the ESM cache; "
+                        "rebuild the cache over every split"
+                    )
+                position[seq] = len(rows)
+                rows.append(cache[seq])
+            index.append(position[seq])
+
+        return rows, torch.tensor(index, dtype=torch.long)
+
+    def _pad_esm(self, embedding, tokens, maxlen):
+        """
+        Scatter residue embeddings into the positions encode_sequence marked
+        valid (tokens != 0), leaving padding at zero. Taking the mask from
+        the tokens keeps the two views aligned.
+        """
+        padded = torch.zeros(maxlen, self.esm_dim, dtype=torch.float32)
+
+        valid = (tokens != 0).nonzero(as_tuple=True)[0]
+        n = min(len(valid), embedding.shape[0])
+        if n:
+            padded[valid[:n]] = embedding[:n].float()
+
+        return padded
+
     def __len__(self):
         return len(self.df)
 
     def __getitem__(self, idx):
-        return {
-            "tcr": self.tcrs[idx],
-            "peptide": self.peptides[idx],
+        tcr = self.tcrs[idx]
+        peptide = self.peptides[idx]
+
+        item = {
+            "tcr": tcr,
+            "peptide": peptide,
             "label": self.labels[idx],
         }
+
+        if self.use_esm:
+            item["tcr_esm"] = self._pad_esm(
+                self.tcr_rows[self.tcr_index[idx]], tcr, MAXLEN_B3
+            )
+            item["peptide_esm"] = self._pad_esm(
+                self.pep_rows[self.pep_index[idx]], peptide, MAXLEN_PEP
+            )
+
+        return item
 
 
 # --------------------------------------------------
@@ -70,17 +136,41 @@ class SequenceEncoder(nn.Module):
         embedding_dim=16,
         num_filters=64,
         kernel_size=3,
+        esm_dim=None,
+        esm_proj_dim=64,
+        esm_dropout=0.2,
+        use_token_embedding=True,
     ):
         super().__init__()
 
-        self.embedding = nn.Embedding(
-            num_embeddings=21,
-            embedding_dim=embedding_dim,
-            padding_idx=0,
-        )
+        if not use_token_embedding and esm_dim is None:
+            raise ValueError("need token embeddings, ESM features, or both")
+
+        self.use_token_embedding = use_token_embedding
+        in_channels = 0
+
+        if use_token_embedding:
+            self.embedding = nn.Embedding(
+                num_embeddings=21,
+                embedding_dim=embedding_dim,
+                padding_idx=0,
+            )
+            in_channels += embedding_dim
+
+        if esm_dim is not None:
+            #1x1 conv compresses the frozen channels so 480/1280 ESM dims
+            #don't swamp 16 learned dims, and the main conv stays small
+            self.esm_proj = nn.Sequential(
+                nn.Conv1d(esm_dim, esm_proj_dim, kernel_size=1),
+                nn.ReLU(),
+                nn.Dropout(esm_dropout),
+            )
+            in_channels += esm_proj_dim
+        else:
+            self.esm_proj = None
 
         self.conv = nn.Conv1d(
-            in_channels=embedding_dim,
+            in_channels=in_channels,
             out_channels=num_filters,
             kernel_size=kernel_size,
             padding=kernel_size // 2,
@@ -88,12 +178,24 @@ class SequenceEncoder(nn.Module):
 
         self.relu = nn.ReLU()
 
-    def forward(self, x):
+    def forward(self, x, esm=None):
         valid = x != 0
 
-        x = self.embedding(x)
+        features = []
 
-        x = x.transpose(1, 2)
+        if self.use_token_embedding:
+            features.append(self.embedding(x).transpose(1, 2))
+
+        if self.esm_proj is not None:
+            if esm is None:
+                raise ValueError("encoder built with esm_dim but got no esm")
+            projected = self.esm_proj(esm.transpose(1, 2))
+            #zero padded positions so the projection bias can't leak into
+            #the max-pool
+            projected = projected * valid.unsqueeze(1).to(projected.dtype)
+            features.append(projected)
+
+        x = torch.cat(features, dim=1) if len(features) > 1 else features[0]
 
         x = self.relu(self.conv(x))
 
@@ -119,21 +221,26 @@ class DualBranchCNN(nn.Module):
         kernel_size=3,
         hidden_dim=64,
         dropout=0.3,
-        ablate=None
+        ablate=None,
+        esm_dim=None,
+        esm_proj_dim=64,
+        esm_dropout=0.2,
+        use_token_embedding=True,
     ):
         super().__init__()
 
-        self.tcr_encoder = SequenceEncoder(
-            embedding_dim,
-            num_filters,
-            kernel_size,
+        encoder_kwargs = dict(
+            embedding_dim=embedding_dim,
+            num_filters=num_filters,
+            kernel_size=kernel_size,
+            esm_dim=esm_dim,
+            esm_proj_dim=esm_proj_dim,
+            esm_dropout=esm_dropout,
+            use_token_embedding=use_token_embedding,
         )
 
-        self.peptide_encoder = SequenceEncoder(
-            embedding_dim,
-            num_filters,
-            kernel_size,
-        )
+        self.tcr_encoder = SequenceEncoder(**encoder_kwargs)
+        self.peptide_encoder = SequenceEncoder(**encoder_kwargs)
 
         self.classifier = nn.Sequential(
             nn.Linear(num_filters * 2, hidden_dim),
@@ -142,10 +249,11 @@ class DualBranchCNN(nn.Module):
             nn.Linear(hidden_dim, 1),
         )
         self.ablate = ablate
+        self.uses_esm = esm_dim is not None
 
-    def forward(self, tcr, peptide):
-        tcr_features = self.tcr_encoder(tcr)
-        peptide_features = self.peptide_encoder(peptide)
+    def forward(self, tcr, peptide, tcr_esm=None, peptide_esm=None):
+        tcr_features = self.tcr_encoder(tcr, tcr_esm)
+        peptide_features = self.peptide_encoder(peptide, peptide_esm)
 
         if self.ablate == "peptide":
             peptide_features = torch.zeros_like(peptide_features)
@@ -165,6 +273,25 @@ class DualBranchCNN(nn.Module):
 # 4. Training
 # --------------------------------------------------
 
+def _unpack(batch, device):
+    """
+    Split a batch into model inputs and labels. The ESM tensors are only
+    present when the dataset was built with a cache, so this keeps the
+    loops identical for both settings.
+    """
+    inputs = {
+        "tcr": batch["tcr"].to(device),
+        "peptide": batch["peptide"].to(device),
+    }
+
+    if "tcr_esm" in batch:
+        inputs["tcr_esm"] = batch["tcr_esm"].to(device)
+        inputs["peptide_esm"] = batch["peptide_esm"].to(device)
+
+    labels = batch["label"].to(device) if "label" in batch else None
+    return inputs, labels
+
+
 def train_model(
     model,
     train_loader,
@@ -179,7 +306,9 @@ def train_model(
 
     criterion = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.Adam(
-        model.parameters(),
+        #only trainable parameters; ESM lives outside this module, so
+        #nothing frozen can reach the optimizer
+        [p for p in model.parameters() if p.requires_grad],
         lr=learning_rate,
         weight_decay=weight_decay
     )
@@ -200,13 +329,11 @@ def train_model(
         total_samples = 0
 
         for batch in train_loader:
-            tcr = batch["tcr"].to(device)
-            peptide = batch["peptide"].to(device)
-            labels = batch["label"].to(device)
+            inputs, labels = _unpack(batch, device)
 
             optimizer.zero_grad()
 
-            logits = model(tcr, peptide)
+            logits = model(**inputs)
 
             loss = criterion(logits, labels)
             loss.backward()
@@ -224,11 +351,9 @@ def train_model(
 
         with torch.no_grad():
             for batch in val_loader:
-                tcr = batch["tcr"].to(device)
-                peptide = batch["peptide"].to(device)
-                labels = batch["label"].to(device)
+                inputs, labels = _unpack(batch, device)
 
-                logits = model(tcr, peptide)
+                logits = model(**inputs)
                 loss = criterion(logits, labels)
 
                 val_total_loss += loss.item() * len(labels)
@@ -272,10 +397,9 @@ def predict(model, data_loader, device="cpu"):
     predictions = []
 
     for batch in data_loader:
-        tcr = batch["tcr"].to(device)
-        peptide = batch["peptide"].to(device)
+        inputs, _ = _unpack(batch, device)
 
-        logits = model(tcr, peptide)
+        logits = model(**inputs)
         probabilities = torch.sigmoid(logits)
 
         predictions.extend(
