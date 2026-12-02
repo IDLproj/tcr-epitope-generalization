@@ -227,3 +227,5 @@ splits/tchard/**/*.csv
 
 results/smoke/
 !results/logs/*.log
+
+cache/
