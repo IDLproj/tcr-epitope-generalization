@@ -1,0 +1,81 @@
+Using device: mps
+Train: 280983 samples
+Val:   60210 samples
+Test:  60210 samples
+
+Model architecture:
+DualBranchCNN(
+  (tcr_encoder): SequenceEncoder(
+    (embedding): Embedding(21, 16, padding_idx=0)
+    (conv): Conv1d(16, 64, kernel_size=(3,), stride=(1,), padding=(1,))
+    (relu): ReLU()
+  )
+  (peptide_encoder): SequenceEncoder(
+    (embedding): Embedding(21, 16, padding_idx=0)
+    (conv): Conv1d(16, 64, kernel_size=(3,), stride=(1,), padding=(1,))
+    (relu): ReLU()
+  )
+  (classifier): Sequential(
+    (0): Linear(in_features=128, out_features=64, bias=True)
+    (1): ReLU()
+    (2): Dropout(p=0.3, inplace=False)
+    (3): Linear(in_features=64, out_features=1, bias=True)
+  )
+)
+
+Starting training...
+Epoch 1/30 | Train loss: 0.6511 | Val loss: 0.6513
+Epoch 2/30 | Train loss: 0.6502 | Val loss: 0.6512
+Epoch 3/30 | Train loss: 0.6500 | Val loss: 0.6511
+Epoch 4/30 | Train loss: 0.6500 | Val loss: 0.6511
+Epoch 5/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 6/30 | Train loss: 0.6500 | Val loss: 0.6511
+Epoch 7/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 8/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 9/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 10/30 | Train loss: 0.6500 | Val loss: 0.6510
+Epoch 11/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 12/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 13/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 14/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 15/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 16/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 17/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 18/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 19/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 20/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 21/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 22/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 23/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 24/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 25/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 26/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 27/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 28/30 | Train loss: 0.6499 | Val loss: 0.6510
+Epoch 29/30 | Train loss: 0.6499 | Val loss: 0.6511
+Epoch 30/30 | Train loss: 0.6499 | Val loss: 0.6510
+Saved checkpoint: results/checkpoints/cnn_receptor_only_RN_random_seed0.pt
+Saved learning curve: results/figures/cnn_receptor_only_RN_random_seed0.png
+
+Generating test predictions...
+Saved predictions: results/predictions/cnn_receptor_only_RN_random_seed0.csv
+
+CNN Test Results
+-----------------------------------
+AUROC: 0.500
+AUC0.1: 0.500
+AUPRC: 0.354
+
+Saved metrics to results/metrics/cnn_receptor_only_RN_random_seed0.json
+
+Prediction preview:
+   row_id      peptide  ...            model        setting
+0   56914  KTAYSHLSTSK  ...  dual_branch_cnn  receptor_only
+1  114073    HLVDFQVTI  ...  dual_branch_cnn  receptor_only
+2  116593    KAYNVTQAF  ...  dual_branch_cnn  receptor_only
+3   93531    KLWAQCVQL  ...  dual_branch_cnn  receptor_only
+4  287733    IPSINVHHY  ...  dual_branch_cnn  receptor_only
+
+[5 rows x 7 columns]
+
+CNN pipeline completed successfully!
