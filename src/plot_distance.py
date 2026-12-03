@@ -121,25 +121,6 @@ def main():
     panel(auroc_ax,metric_summary, metric="auc",lo="auc_lo",hi="auc_hi", baseline=0.5,baseline_label="chance",title="Discrimination (AUROC)",ylabel="AUROC")
     panel(auprc_ax,metric_summary,metric="aupr",lo="aupr_lo",hi="aupr_hi",baseline=positive_fraction,baseline_label="base rate",title="Precision-recall (AUPRC)",ylabel="AUPRC")
 
-    # Use the CNN summary to get the average epitope count for each bin
-    cnn_summary = metric_summary[(metric_summary["model"] == "dual_branch_cnn")& (metric_summary["setting"] == "full")]
-    cnn_summary = cnn_summary.set_index("dist_bin")
-    bin_counts = []
-    for distance_bin in BIN_ORDER:
-        epitope_count = cnn_summary.loc[distance_bin, "n_epitopes"]
-        bin_name = distance_bin.capitalize()
-        bin_counts.append(f"{bin_name} {epitope_count:.0f}")
-
-    counts_text = ", ".join(bin_counts)
-    note = (
-        "Held-out epitopes are grouped by normalized edit distance to their "
-        "nearest training epitope.\n"
-        "CNN and ESM-2 scores average 5 seeds. Logistic regression uses 1 seed.\n"
-        "Error bars show the average bounds of the per-seed 95% epitope "
-        f"bootstrap intervals. CNN epitopes per seed on average ({counts_text})."
-    )
-    figure.text(0.012, -0.10, note,fontsize=8, color=MUTED, ha="left", linespacing=1.5)
-
     # Use the model labels from the AUROC panel for the shared legend
     legend_handles, legend_labels = auroc_ax.get_legend_handles_labels()
     figure.legend(legend_handles, legend_labels, loc="lower center", ncol=3, frameon=False,bbox_to_anchor=(0.5, 1.00),fontsize=9.5,labelcolor=TEXT)
