@@ -1,0 +1,4 @@
+model,n_points,rho_distance,p_distance,rho_sample_size,p_sample_size
+CNN (full),157,-0.183,0.022,-0.004,0.961
+ESM-2 MLP,157,-0.177,0.0269,-0.158,0.0485
+lr,37,-0.17,0.3132,-0.252,0.1331
