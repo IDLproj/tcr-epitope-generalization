@@ -9,6 +9,7 @@ BIN_ORDER = ["near", "mid", "far"]
 BIN_HEADS = ["Similar to\ntraining\npeptides", "Moderately\ndifferent", "Most\ndifferent"]
 ROWS = [("dual_branch_cnn", "full", "CNN"),
         ("esm2_pooled_mlp", "full", "ESM-2 MLP"),
+        ("dual_branch_cnn_esm", "full", "ESM-2 + CNN"),
         ("lr", "concat", "Logistic regression")]
 
 TEXT, MUTED, RULE = "#1A1A1A", "#6B6B6B", "#DCDCDC"

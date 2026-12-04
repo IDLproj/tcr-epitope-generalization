@@ -17,6 +17,7 @@ BIN_TITLES = {
 SERIES = [
     ("dual_branch_cnn", "full", "CNN (full)", "#0072B2", "o"),
     ("esm2_pooled_mlp", "full", "ESM-2 MLP", "#E69F00", "s"),
+    ("dual_branch_cnn_esm", "full", "ESM-2 + CNN", "#CC79A7", "D"),
     ("lr", "concat", "Logistic regression", "#009E73", "^"),
 ]
 TEXT = "#333333"
@@ -24,7 +25,10 @@ MUTED = "#767676"
 
 # Draw one metric panel with a reference line and error bars
 def panel(ax, data, metric, lo, hi, baseline, baseline_label, title, ylabel):
-    model_offsets = [-0.09, 0.0, 0.09]
+    # Spread the models evenly around each bin so their markers don't overlap
+    spacing = 0.09
+    centre = (len(SERIES) - 1) / 2
+    model_offsets = [(i - centre) * spacing for i in range(len(SERIES))]
 
     # Draw and label the reference line for this metric
     ax.axhline(baseline, color=MUTED, linestyle="--", linewidth=1, zorder=1)
@@ -33,6 +37,9 @@ def panel(ax, data, metric, lo, hi, baseline, baseline_label, title, ylabel):
         model, setting, label, colour, marker = model_style
         # Select model and put its rows in Near, Mid, Far order
         model_rows = data[(data["model"] == model) & (data["setting"] == setting)]
+        if model_rows.empty:
+            print(f"  skipping {label}: no rows for {model}/{setting} in the CI summary")
+            continue
         model_rows = model_rows.set_index("dist_bin")
         model_rows = model_rows.reindex(BIN_ORDER)
         x_positions = [position + offset for position in range(len(BIN_ORDER))]
@@ -131,7 +138,7 @@ def main():
     note = (
         "Held-out epitopes grouped by normalized edit distance to the nearest "
         "training epitope.\n"
-        "Scores are means across 5 seeds for CNN and ESM-2 and use 1 seed for LR. "
+        "Scores are means across 5 seeds for CNN and ESM-2 MLP and use 1 seed for ESM-2 + CNN and LR. "
         "Error bars show 95% epitope bootstrap bounds averaged across seeds.\n"
         f"Average epitopes per seed for CNN ({counts_text})."
     )
@@ -139,7 +146,7 @@ def main():
 
     # Use the labels from the AUROC panel for the shared legend
     legend_handles, legend_labels = auroc_ax.get_legend_handles_labels()
-    figure.legend(legend_handles,legend_labels,loc="lower center",ncol=3,frameon=False,bbox_to_anchor=(0.5, 1.00),fontsize=9.5,labelcolor=TEXT)
+    figure.legend(legend_handles,legend_labels,loc="lower center",ncol=len(legend_labels),frameon=False,bbox_to_anchor=(0.5, 1.00),fontsize=9.5,labelcolor=TEXT)
     figure.suptitle("Model performance degrades as held-out epitopes become less similar to training",fontsize=12.5,color=TEXT,y=1.14,x=0.012,ha="left")
 
     # Save the figure as both a PNG and a PDF

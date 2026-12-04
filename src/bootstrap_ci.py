@@ -13,6 +13,7 @@ from evaluate_by_distance import BIN_LABELS, find_prediction_files, load_distanc
 MAIN = {
     ("dual_branch_cnn", "full"),
     ("esm2_pooled_mlp", "full"),
+    ("dual_branch_cnn_esm", "full"),
     ("lr", "concat"),
 }
 

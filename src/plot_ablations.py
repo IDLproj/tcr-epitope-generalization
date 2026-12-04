@@ -10,26 +10,34 @@ OUTPUT_PATH = Path("results/figures/tcr_input_ablation.png")
 
 def main():
     settings = ["Both inputs", "Peptide only", "Receptor only"]
+    # One file prefix per setting, in the order above. None = not run for this model.
     models = [
         (
             "CNN",
             ["cnn_full", "cnn_peptide_only", "cnn_receptor_only"],
             "#006CA8",
             "o",
-            -0.12,
+            -0.18,
         ),
         (
             "ESM-2 MLP",
             ["esm_mlp", "esm_mlp_peptide_only", "esm_mlp_receptor_only"],
             "#A35600",
             "s",
-            0.12,
+            0.0,
+        ),
+        (
+            "ESM-2 + CNN",
+            ["esm_full", None, None],
+            "#A8397F",
+            "D",
+            0.18,
         ),
     ]
 
     # Set up the figure and leave room for the title, legend, and note.
-    figure, ax = plt.subplots(figsize=(8.5, 4.65), dpi=200)
-    figure.subplots_adjust(left=0.21, right=0.94, bottom=0.22, top=0.74)
+    figure, ax = plt.subplots(figsize=(8.5, 5.0), dpi=200)
+    figure.subplots_adjust(left=0.21, right=0.94, bottom=0.27, top=0.76)
 
     figure.text(
         0.075, 0.92, "TCR binding prediction by model input",
@@ -51,16 +59,22 @@ def main():
     for model_name, file_prefixes, colour, marker, offset in models:
         mean_scores = []
         standard_deviations = []
+        y_positions = []
+        seed_counts = []
 
-        for prefix in file_prefixes:
+        for row_number, prefix in enumerate(file_prefixes):
+            if prefix is None:
+                continue
+
+            # Read one AUROC score from every saved seed of this run.
+            metric_paths = sorted(METRICS_DIR.glob(f"{prefix}_RN_hard_seed*.json"))
+            if not metric_paths:
+                print(f"  skipping {model_name} / {settings[row_number]}: no {prefix}_RN_hard_seed*.json")
+                continue
+
             seed_scores = []
-
-            # Read one AUROC score from each of the five saved runs.
-            for seed in range(5):
-                filename = f"{prefix}_RN_hard_seed{seed}.json"
-                metrics_path = METRICS_DIR / filename
+            for metrics_path in metric_paths:
                 metrics = json.loads(metrics_path.read_text())
-
                 for key in ("auroc", "auc", "AUROC"):
                     if key in metrics:
                         seed_scores.append(metrics[key])
@@ -69,12 +83,18 @@ def main():
                     raise KeyError(f"No AUROC score found in {metrics_path}")
 
             mean_scores.append(mean(seed_scores))
-            standard_deviations.append(stdev(seed_scores))
-
-        # Shift the models slightly so their markers sit on separate lines.
-        y_positions = []
-        for row_number in range(len(settings)):
+            # A single seed has no spread, so draw it without an error bar.
+            standard_deviations.append(stdev(seed_scores) if len(seed_scores) > 1 else 0.0)
+            # Shift the models slightly so their markers sit on separate lines.
             y_positions.append(row_number + offset)
+            seed_counts.append(len(seed_scores))
+
+        if not mean_scores:
+            continue
+
+        label = model_name
+        if max(seed_counts) == 1:
+            label = f"{model_name} (1 seed)"
 
         ax.errorbar(
             mean_scores,
@@ -85,7 +105,7 @@ def main():
             capsize=3.2,
             markersize=7.5,
             elinewidth=1.5,
-            label=model_name,
+            label=label,
         )
 
     # Put "Both inputs" at the top and format the axes.
@@ -106,12 +126,13 @@ def main():
     handles, labels = ax.get_legend_handles_labels()
     figure.legend(
         handles, labels,
-        loc="lower left", bbox_to_anchor=(0.066, 0.083),
-        ncol=2, frameon=False, fontsize=10,
+        loc="lower left", bbox_to_anchor=(0.066, 0.065),
+        ncol=len(labels), frameon=False, fontsize=10,
     )
     figure.text(
-        0.075, 0.047,
-        "Points show means across five seeds. Bars show ±1 standard deviation.",
+        0.075, 0.035,
+        "Points show means across five seeds (ESM-2 + CNN: one seed, full inputs only). "
+        "Bars show ±1 standard deviation.",
         fontsize=9.5, color="#4D6574",
     )
 

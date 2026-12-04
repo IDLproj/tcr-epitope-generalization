@@ -12,12 +12,15 @@ from scipy.stats import spearmanr
 SELECT = {
     ("dual_branch_cnn", "full"): "cnn",
     ("esm2_pooled_mlp", "full"): "esm",
+    ("dual_branch_cnn_esm", "full"): "esm_cnn",
     ("lr", "concat"): "lr",
 }
 
-COLOUR = {"cnn": "#0072B2", "esm": "#E69F00"}
-MARKER = {"cnn": "o", "esm": "s"}
-NAME = {"cnn": "CNN (full)", "esm": "ESM-2 MLP"}
+# Models drawn on the scatter panel (LR is left out for legibility)
+SCATTER_MODELS = ["cnn", "esm", "esm_cnn"]
+COLOUR = {"cnn": "#0072B2", "esm": "#E69F00", "esm_cnn": "#CC79A7"}
+MARKER = {"cnn": "o", "esm": "s", "esm_cnn": "D"}
+NAME = {"cnn": "CNN (full)", "esm": "ESM-2 MLP", "esm_cnn": "ESM-2 + CNN", "lr": "Logistic regression"}
 TEXT = "#333333"
 MUTED = "#767676"
 
@@ -58,7 +61,7 @@ def build_wide(path):
 def correlations(wide):
     correlation_rows = []
 
-    for model_tag in ["cnn", "esm", "lr"]:
+    for model_tag in ["cnn", "esm", "esm_cnn", "lr"]:
         # Skip models with no score column.
         if model_tag not in wide.columns:
             continue
@@ -90,11 +93,19 @@ def panel_scatter(ax, wide):
     # Draw the chance reference line.
     ax.axhline(0.5, color=MUTED, linestyle="--", linewidth=1, zorder=1)
 
-    for model_tag in ["cnn", "esm"]:
+    for model_tag in SCATTER_MODELS:
+        # Skip a model with no per-epitope scores (e.g. not yet evaluated)
+        if model_tag not in wide.columns:
+            continue
         model_rows = wide[wide[model_tag].notna()]
+        if len(model_rows) < 2:
+            continue
         distances = model_rows["dist_norm"]
         scores = model_rows[model_tag]
         marker_areas = np.sqrt(model_rows["n"]) * 1.1
+
+        # Spearman correlation on this model's own points, shown in the legend
+        rho, _ = spearmanr(distances, scores)
 
         ax.scatter(
             distances,
@@ -105,7 +116,7 @@ def panel_scatter(ax, wide):
             linewidth=0.6,
             alpha=0.75,
             marker=MARKER[model_tag],
-            label=NAME[model_tag],
+            label=f"{NAME[model_tag]} (Spearman rho {rho:+.2f})",
             zorder=3,
         )
         slope, intercept = np.polyfit(distances, scores, 1)
@@ -114,10 +125,6 @@ def panel_scatter(ax, wide):
 
         ax.plot(line_distances,line_scores,color=COLOUR[model_tag], linewidth=1.6, linestyle="-", alpha=0.9, zorder=2,)
 
-    # Add both distance correlations inside the plot.
-    cnn_rho, _ = spearmanr(wide["dist_norm"], wide["cnn"])
-    esm_rho, _ = spearmanr(wide["dist_norm"], wide["esm"])
-    ax.text(0.03, 0.04, f"Spearman rho:  CNN {cnn_rho:+.2f}   ESM-2 {esm_rho:+.2f}", transform=ax.transAxes, fontsize=8.5, color=MUTED)
 
     ax.set_xlabel("Normalized edit distance to nearest training epitope", fontsize=9.5, color=TEXT)
     ax.set_ylabel("Per-epitope AUROC", fontsize=10, color=TEXT)
@@ -185,6 +192,9 @@ def main():
     both_below_chance["total"] = both_below_chance["cnn"] + both_below_chance["esm"]
     both_below_chance = both_below_chance.sort_values("total")
     report_columns = ["peptide", "seed", "dist_norm", "dist_bin", "n", "cnn", "esm"]
+    # Show the ESM-2 + CNN score alongside (blank for seeds it wasn't run on)
+    if "esm_cnn" in model_scores.columns:
+        report_columns.append("esm_cnn")
     failure_table = both_below_chance[report_columns].round(3)
     failure_table.to_csv(args.out_dir / "table_universal_failures.csv", index=False)
 
@@ -224,16 +234,16 @@ def main():
 
     # Add ledgend 
     legend_handles, legend_labels = scatter_ax.get_legend_handles_labels()
-    figure.legend(legend_handles, legend_labels, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 1.00), fontsize=9.5, labelcolor=TEXT)
+    figure.legend(legend_handles, legend_labels, loc="lower center", ncol=len(legend_labels), frameon=False, bbox_to_anchor=(0.5, 1.00), fontsize=9.5, labelcolor=TEXT)
     figure.suptitle("Failure analysis: distance explains little of the epitope-level variation", fontsize=12.5, color=TEXT, y=1.14, x=0.012, ha="left")
 
     note = (
         "Each point is one held-out epitope in one seed. Larger markers represent "
-        "more test rows.\nLines are least-squares fits. CNN and ESM-2 are the full "
-        "models on RN/hard. Logistic regression (1 seed) is omitted from the\nscatter "
-        "for legibility but is included in the correlation table."
+        "more test rows.\nLines are least-squares fits. All models use full inputs on RN/hard; "
+        "ESM-2 + CNN has 1 seed (seed 0), the others 5.\nThe right panel compares CNN and ESM-2 MLP only. "
+        "Logistic regression (1 seed) is omitted from the scatter\nfor legibility but is included in the correlation table."
     )
-    figure.text( 0.012, -0.14, note, fontsize=8, color=MUTED, ha="left", linespacing=1.5)
+    figure.text( 0.012, -0.22, note, fontsize=8, color=MUTED, ha="left", linespacing=1.5)
 
     # Save the same figure as a PNG and a PDF
     args.out_fig.parent.mkdir(parents=True, exist_ok=True)
