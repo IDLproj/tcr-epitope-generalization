@@ -1,11 +1,9 @@
 from __future__ import annotations
-import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from encoding_lr import SETTINGS, build_feature_matrix
-from encoding_lr import feature_names
+from encoding_lr import SETTINGS, build_feature_matrix, feature_names
 
 """
 Notes about this file:
@@ -59,9 +57,7 @@ def fit_and_predict(train_df: pd.DataFrame, eval_df: pd.DataFrame, setting: str 
 
 
 # This function returns a dataframe with the largest-magnitude coefficients
-def coefficient_table(train_df: pd.DataFrame, setting: str, C: float, top: int) -> pd.DataFrame:
-    from encoding_lr import feature_names
-    
+def coefficient_table(train_df: pd.DataFrame, setting: str, C: float = 1.0, top: int = 20) -> pd.DataFrame:
     # Train a model on the full training set
     X = build_feature_matrix(train_df["B3"], train_df["peptide"], setting)
     y = train_df["binder"].to_numpy()
@@ -79,3 +75,6 @@ def coefficient_table(train_df: pd.DataFrame, setting: str, C: float, top: int) 
     table["size"] = table["coef"].abs()
     table = table.sort_values("size", ascending=False)
     table = table.drop(columns="size")
+
+    # Keep only the top rows
+    return table.head(top)
