@@ -69,29 +69,41 @@ def correlations(wide):
     return pd.DataFrame(correlation_rows)
 
 # Plot AUROC against distance for CNN and ESM-2
-def panel_scatter(ax, wide):
-    # Draw the line refering to randomness 
-    ax.axhline(0.5, color=MUTED, linestyle="--", linewidth=1, zorder=1)
-    for model_tag in SCATTER_MODELS:
-        if model_tag not in wide.columns:
-            continue
+def panels_scatter(figure, grid, wide):
+    model_tags = [t for t in SCATTER_MODELS
+                  if t in wide.columns and wide[t].notna().sum() >= 2]
+    axes = []
+    for column, model_tag in enumerate(model_tags):
+        ax = figure.add_subplot(grid[0, column], sharey=axes[0] if axes else None)
         model_rows = wide[wide[model_tag].notna()]
-        if len(model_rows) < 2:
-            continue
-        distances = model_rows["dist_norm"]
-        scores = model_rows[model_tag]
-        marker_areas = np.sqrt(model_rows["n"]) * 1.1
-        rho, _ = spearmanr(distances, scores)
-        ax.scatter(distances, scores, s=marker_areas, facecolor=COLOUR[model_tag], edgecolor="white", linewidth=0.6,
-                   alpha=0.75, marker=MARKER[model_tag],label=f"{NAME[model_tag]}", zorder=3)
+        distances = model_rows["dist_norm"].to_numpy()
+        scores = model_rows[model_tag].to_numpy()
+
+        ax.axhline(0.5, color=MUTED, linestyle="--", linewidth=1, zorder=1)
+        ax.scatter(distances, scores, s=11, color=COLOUR[model_tag],
+                   linewidth=0, alpha=0.30, marker=MARKER[model_tag], zorder=3)
+
         slope, intercept = np.polyfit(distances, scores, 1)
         line_distances = np.linspace(distances.min(), distances.max(), 50)
-        line_scores = slope * line_distances + intercept
-        ax.plot(line_distances,line_scores,color=COLOUR[model_tag], linewidth=1.6, linestyle="-", alpha=0.9, zorder=2)
-    ax.set_xlabel("Normalized edit distance to nearest training epitope", fontsize=9.5, color=TEXT)
-    ax.set_ylabel("Per-Epitope AUROC", fontsize=10, color=TEXT)
-    ax.set_title("Per-Epitope performance vs distance", fontsize=11, color=TEXT, pad=12)
-    ax.text(0.655, 0.503, "chance", color=MUTED, fontsize=8, va="bottom")
+        ax.plot(line_distances, slope * line_distances + intercept,
+                color=COLOUR[model_tag], linewidth=1.8, zorder=4)
+
+        rho, p_value = spearmanr(distances, scores)
+        ax.set_title(f"{NAME[model_tag]}\n$\\rho$ = {rho:.3f} (p = {p_value:.3f})",
+                     fontsize=9, color=TEXT, pad=8)
+        ax.margins(0.06)
+        if column == 0:
+            ax.set_ylabel("Per-Epitope AUROC", fontsize=10, color=TEXT)
+        else:
+            ax.tick_params(labelleft=False)
+        axes.append(ax)
+
+    axes[len(axes) // 2].set_xlabel(
+        "Normalized edit distance to nearest training epitope",
+        fontsize=9.5, color=TEXT)
+    axes[-1].text(1.015, 0.5, "chance", transform=axes[-1].get_yaxis_transform(),
+                  color=MUTED, fontsize=8, va="center", ha="left", clip_on=False)
+    return axes
 
 # Plot how often CNN and ESM-2 differ in AUROC
 def panel_gap(ax, wide):
@@ -140,13 +152,13 @@ def main():
     both_below_chance["total"] = both_below_chance["cnn"] + both_below_chance["esm"]
     both_below_chance = both_below_chance.sort_values("total")
     report_columns = ["peptide", "seed", "dist_norm", "dist_bin", "n", "cnn", "esm"]
-    # Show the ESM-2 + CNN score alongside (blank for seeds it wasn't run on)
+    # Show the ESM-2 + CNN score alongside 
     if "esm_cnn" in model_scores.columns:
         report_columns.append("esm_cnn")
     failure_table = both_below_chance[report_columns].round(3)
     failure_table.to_csv(args.out_dir / "table_universal_failures.csv", index=False)
 
-    # Take the eight largest and eight smallest CNN-minus-ESM-2 gaps
+    # Take the eight largest and eight smallest CNN minus ESM-2 gaps
     gap_columns = report_columns + ["gap"]
     largest_cnn_gaps = model_scores.nlargest(8, "gap")[gap_columns].round(3)
     largest_esm_gaps = model_scores.nsmallest(8, "gap")[gap_columns].round(3)
@@ -173,19 +185,26 @@ def main():
     report_path = args.out_dir / "table_failure_cases.md"
     report_path.write_text("\n".join(report_lines))
 
-    # Draw the scatter plot
-    figure, (scatter_ax, gap_ax) = plt.subplots(1, 2, figsize=(11.0, 4.4))
-    panel_scatter(scatter_ax, model_scores)
+    # Draw the panels: one scatter per model on top, disagreement histogram below
+    n_panels = max(1, sum(1 for t in SCATTER_MODELS
+                          if t in model_scores.columns
+                          and model_scores[t].notna().sum() >= 2))
+    figure = plt.figure(figsize=(7.2, 5.0))
+    grid = figure.add_gridspec(2, n_panels, height_ratios=[1.0, 0.85],
+                               hspace=0.55, wspace=0.06)
+    scatter_axes = panels_scatter(figure, grid, model_scores)
+    gap_ax = figure.add_subplot(grid[1, :])
     panel_gap(gap_ax, model_scores)
-    tidy(scatter_ax)
-    tidy(gap_ax)
+    for ax in scatter_axes + [gap_ax]:
+        tidy(ax)
 
-    # Add ledgend 
-    legend_handles, legend_labels = scatter_ax.get_legend_handles_labels()
-    figure.legend(legend_handles, legend_labels, loc="lower center", ncol=len(legend_labels), frameon=False, bbox_to_anchor=(0.5, 1.00), fontsize=9.5, labelcolor=TEXT)
-    figure.suptitle("Failure analysis", fontsize=12.5, color=TEXT, y=1.14, x=0.012, ha="left")
+    for letter, ax in zip("abcd", scatter_axes + [gap_ax]):
+        ax.annotate(letter, xy=(0, 1), xycoords="axes fraction",
+                    xytext=(-30 if ax in (scatter_axes[0], gap_ax) else -10, 2),
+                    textcoords="offset points", fontsize=11,
+                    fontweight="bold", color=TEXT, va="bottom", ha="left")
 
-    # Save the same figure as a PNG and a PDF
+    # Save the figure
     args.out_fig.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(args.out_fig, dpi=300, bbox_inches="tight", facecolor="white")
     cnn_ahead_count = (model_scores["gap"] > GAP).sum()
