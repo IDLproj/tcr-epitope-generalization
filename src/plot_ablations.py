@@ -33,16 +33,8 @@ def main():
             0.18,
         ),
     ]
-    figure, ax = plt.subplots(figsize=(8.5, 5.0), dpi=200)
-    figure.subplots_adjust(left=0.21, right=0.94, bottom=0.27, top=0.76)
-    figure.text(
-        0.075, 0.92, "TCR binding prediction by model input",
-        fontsize=19, fontweight="bold", color="#182A38",
-    )
-    figure.text(
-        0.075, 0.855, "TChard RN/hard test set",
-        fontsize=11, color="#4D6574",
-    )
+    figure, ax = plt.subplots(figsize=(8.5, 4.0), dpi=200)
+    figure.subplots_adjust(left=0.17, right=0.97, bottom=0.26, top=0.90)
     # Add the line for chance 
     ax.axvline(0.50, color="#687987", linestyle="--", linewidth=1.35)
     ax.text(
@@ -113,7 +105,7 @@ def main():
     handles, labels = ax.get_legend_handles_labels()
     figure.legend(
         handles, labels,
-        loc="lower left", bbox_to_anchor=(0.066, 0.065),
+        loc="lower center", bbox_to_anchor=(0.5, 0.02),
         ncol=len(labels), frameon=False, fontsize=10,
     )
 
