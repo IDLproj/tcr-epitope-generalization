@@ -1,7 +1,5 @@
-"""Convert NetTCR's own cv predictions into our format, as a reference point.
+#Convert NetTCR's own cv predictions into our format.
 
-The authors already provide their cross-validation predictions, so we don’t need to run inference ourselves. However, they use all six CDRs instead of only B3, so we can use the results as a reference but not as a baseline.
-"""
 
 import argparse
 import glob
