@@ -1,12 +1,10 @@
 """
-Build epitope-disjoint (hard) splits on TChard, plus a random split control.
-
-No epitope in test appears in train or val. Same for val vs train.
+Build epitope-disjoint (hard) splits on TChard and a random split control.
 
 Input: TChard ds.csv (or the zip)
 Output: splits/tchard/<neg-mode>/<split-type>/seed{i}/{train,val,test}.csv & manifest.json
 
-To run it, use: python src/make_tchard_splits.py --input data/raw/tc-hard.zip --neg-mode RN
+Run: python src/make_tchard_splits.py --input data/raw/tc-hard.zip --neg-mode RN
 """
 
 import argparse
@@ -20,10 +18,8 @@ import pandas as pd
 AA = "ACDEFGHIKLMNPQRSTVWY"
 NOT_AA = f"[^{AA}]"
 
-CANON = {"antigen.epitope": "peptide", "cdr3.beta": "B3", "label": "binder"}
+REQUIRED_COLUMNS = ["antigen.epitope", "cdr3.beta", "label"]
 
-# NA is almost entirely nettcr-2.0 (10x).
-# iedb and mira are under 0.5% of negatives
 RN_SOURCES = {"randomized"}
 NA_SOURCES = {"nettcr-2.0", "iedb", "mira"}
 
@@ -60,14 +56,18 @@ def load_tchard(path):
         if len(members) == 0:
             raise SystemExit(f"No CSV inside {path}")
 
-        biggest = max(members, key=lambda m: m.file_size)
+        biggest = members[0]
+        for item in members:
+            if item.file_size > biggest.file_size:
+                biggest = item
         print(f"Reading {biggest.filename} from {path.name}")
+
         df = pd.read_csv(archive.open(biggest), **READ_OPTS)
     else:
         df = pd.read_csv(path, **READ_OPTS)
 
     missing = []
-    for column in CANON:
+    for column in REQUIRED_COLUMNS:
         if column not in df.columns:
             missing.append(column)
 
@@ -93,18 +93,24 @@ def filter_negatives(data, mode):
     """
 
     if mode == "full":
-        print(f"filter_negatives(full): {len(data):,} rows")
+        print(f"Keeping all negatives: {len(data):,} rows")
         return data
 
-    sources = {"RN": RN_SOURCES, "NA": NA_SOURCES}[mode]
-    # positives have no negative.source, so filtering on that column alone would drop all 150k of them
+    if mode == "RN":
+        sources = RN_SOURCES
+    elif mode == "NA":
+        sources = NA_SOURCES
+    else:
+        raise ValueError(f"Unknown mode: {mode}")
+    
+    # positives have no negative.source
     is_positive = data["binder"] == 1
     keep = is_positive | data["negative.source"].isin(sources)
 
     out = data[keep].reset_index(drop=True)
     n_pos = int(out["binder"].sum())
-    print(f"filter_negatives({mode}): {len(data):,} -> {len(out):,} rows "
-          f"({n_pos:,} pos, {len(out) - n_pos:,} neg)")
+    print(f"Keeping {mode} negatives only: {len(data):,} -> {len(out):,} rows "
+          f"({n_pos:,} positive, {len(out) - n_pos:,} negative)")
     return out
 
 
@@ -116,7 +122,7 @@ def drop_bad_residues(data):
     bad = (data["peptide"].str.contains(NOT_AA, regex=True)
            | data["B3"].str.contains(NOT_AA, regex=True))
 
-    print(f"drop_bad_residues: dropping {int(bad.sum()):,} rows")
+    print(f"Dropped {int(bad.sum()):,} rows with non-standard residues")
     return data[~bad].reset_index(drop=True)
 
 
@@ -124,20 +130,20 @@ def deduplicate(data):
     """
     Remove exact (peptide, B3, binder) repeats.
 
-    Two receptors differing only in their alpha chain become the same input once
-    we keep CDR3-beta only. The paper de-duplicates on these same three columns.
+    Keep CDR3-beta only. 
     """
 
     before = len(data)
     out = data.drop_duplicates(subset=["peptide", "B3", "binder"]).reset_index(drop=True)
 
-    print(f"deduplicate: {before:,} -> {len(out):,} rows (dropped {before - len(out):,})")
+    print(f"Dropped {before - len(out):,} duplicate pairs: "
+            f"{before:,} -> {len(out):,} rows")
     return out
 
 
 def resolve_label_conflicts(data, policy="drop"):
     """
-    Handle (peptide, B3) pairs labelled both binding and non-binding.
+    (peptide, B3) pairs labelled both binding and non-binding.
     """
 
     n_labels = data.groupby(["peptide", "B3"])["binder"].transform("nunique")
@@ -152,7 +158,7 @@ def resolve_label_conflicts(data, policy="drop"):
         raise ValueError(f"Unknown policy: {policy}")
 
     out = out.reset_index(drop=True)
-    print(f"resolve_label_conflicts({policy}): {n_pairs:,} conflicting pairs, "
+    print(f"Label conflicts: {n_pairs:,} pairs, policy '{policy}', "
           f"{len(data):,} -> {len(out):,} rows")
     return out
 
@@ -168,16 +174,15 @@ def filter_lengths(data):
 
     out = data[keep].reset_index(drop=True)
 
-    print(f"filter_lengths: {len(data):,} -> {len(out):,} rows")
-    # these are the maxlen values the cnn yaml needs
-    print(f"  peptide max {out['peptide'].str.len().max()}, "
-          f"B3 max {out['B3'].str.len().max()}")
+    print(f"Length filter: {len(data):,} -> {len(out):,} rows")
+    print(f"  longest peptide {out['peptide'].str.len().max()}, "
+          f"longest B3 {out['B3'].str.len().max()}")
     return out
 
 
 def assign_row_id(data):
     """
-    Add a globally unique row_id. Run after all cleaning, before any splitting.
+    Add a globally unique row_id.
     """
 
     out = data.reset_index(drop=True).copy()
@@ -188,7 +193,8 @@ def assign_row_id(data):
 def epitope_disjoint_split(data, min_ratio, low, high, rng):
     budget = round(min_ratio * len(data))
     counts = data.groupby("peptide").size()
-    candidates = np.asarray(counts[(counts >= low) & (counts <= high)].index)
+    in_range = (counts >= low) & (counts <= high)
+    candidates = np.asarray(counts[in_range].index)
 
     held_epitopes = []
     held_rows = 0
@@ -233,7 +239,7 @@ def make_three_way(data, test_ratio, val_ratio, low, high, val_low, val_high, se
 
 def random_split(data, test_ratio, val_ratio, seed):
     """
-    Split by row, ignoring epitopes. The control condition.
+    Split by row, ignoring epitopes. 
     """
 
     rng = np.random.default_rng(seed)
@@ -242,10 +248,14 @@ def random_split(data, test_ratio, val_ratio, seed):
     n_test = round(test_ratio * len(data))
     n_val = round(val_ratio * len(data))
 
+    test_index = order[:n_test]
+    val_index = order[n_test:n_test + n_val]
+    train_index = order[n_test + n_val:]
+
     return {
-        "train": data.iloc[order[n_test + n_val:]].reset_index(drop=True),
-        "val": data.iloc[order[n_test:n_test + n_val]].reset_index(drop=True),
-        "test": data.iloc[order[:n_test]].reset_index(drop=True),
+        "train": data.iloc[train_index].reset_index(drop=True),
+        "val": data.iloc[val_index].reset_index(drop=True),
+        "test": data.iloc[test_index].reset_index(drop=True),
         "test_epitopes": [],
         "val_epitopes": [],
     }
@@ -260,11 +270,17 @@ def describe(splits):
 
     for split_name in ["train", "val", "test"]:
         rows = splits[split_name]
+
+        if len(rows) > 0:
+            pos_frac = round(float(rows["binder"].mean()), 4)
+        else:
+            pos_frac = None
+
         summary.append({
             "split": split_name,
             "n_rows": len(rows),
             "n_pos": int(rows["binder"].sum()),
-            "pos_frac": round(float(rows["binder"].mean()), 4) if len(rows) else None,
+            "pos_frac": pos_frac,
             "n_epitopes": rows["peptide"].nunique(),
             "n_b3": rows["B3"].nunique(),
         })
@@ -276,35 +292,40 @@ def describe(splits):
 
 def check_leakage(splits, split_type):
     """
-    Assert the splits are disjoint in the way the split type claims.
+    Check the splits are disjoint.
     """
 
-    row_ids = []
-    for split_name in ["train", "val", "test"]:
-        row_ids.append(set(splits[split_name]["row_id"]))
+    train_ids = set(splits["train"]["row_id"])
+    val_ids = set(splits["val"]["row_id"])
+    test_ids = set(splits["test"]["row_id"])
 
-    assert not (row_ids[0] & row_ids[1]), "row_id overlap between train and val"
-    assert not (row_ids[0] & row_ids[2]), "row_id overlap between train and test"
-    assert not (row_ids[1] & row_ids[2]), "row_id overlap between val and test"
+    if len(train_ids & val_ids) > 0:
+        raise ValueError("row_id overlap between train and val")
+    if len(train_ids & test_ids) > 0:
+        raise ValueError("row_id overlap between train and test")
+    if len(val_ids & test_ids) > 0:
+        raise ValueError("row_id overlap between val and test")
 
-    for a, b in [("train", "val"), ("train", "test"), ("val", "test")]:
-        shared_epitopes = set(splits[a]["peptide"]) & set(splits[b]["peptide"])
-        shared_b3 = set(splits[a]["B3"]) & set(splits[b]["B3"])
-        print(f"  {a} and {b}: {len(shared_epitopes)} shared epitopes, "
-              f"{len(shared_b3)} shared B3")
+    pairs = [("train", "val"), ("train", "test"), ("val", "test")]
 
-        if split_type == "hard":
-            assert not shared_epitopes, (
-                f"Epitope leak between {a} and {b}: {sorted(shared_epitopes)[:5]}"
-            )
+    for first, second in pairs:
+        shared_epitopes = set(splits[first]["peptide"]) & set(splits[second]["peptide"])
+        shared_b3 = set(splits[first]["B3"]) & set(splits[second]["B3"])
+        print(f"  {first} and {second} share {len(shared_epitopes)} epitopes "
+              f"and {len(shared_b3)} B3 sequences")
+
+        if split_type == "hard" and len(shared_epitopes) > 0:
+            examples = sorted(shared_epitopes)[:5]
+            raise ValueError(f"Epitope leak between {first} and {second}: {examples}")
 
 
 def per_epitope_counts(data):
     """
-    Row, positive and negative counts per epitope. Same grouping as per_epitope() in evaluation.py, so the two tables can be merged.
+    Row, positive and negative counts per epitope. 
     """
 
-    counts = data.groupby("peptide")["binder"].agg(n="size", n_pos="sum").reset_index()
+    counts = data.groupby("peptide")["binder"].agg(["size", "sum"])
+    counts = counts.rename(columns={"size": "n", "sum": "n_pos"}).reset_index()
     counts["n_neg"] = counts["n"] - counts["n_pos"]
     return counts.sort_values("n", ascending=False)
 
@@ -343,7 +364,6 @@ def main():
     data = assign_row_id(data)
     print(f"\nClean dataset: {len(data):,} rows, {data['peptide'].nunique():,} epitopes\n")
 
-    # the pool is smaller once test is gone, so val needs a lower floor
     val_low = args.low // 2
 
     out_dir = Path("splits/tchard") / args.neg_mode / args.split_type
