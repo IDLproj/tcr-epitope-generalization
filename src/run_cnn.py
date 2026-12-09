@@ -302,8 +302,6 @@ def main():
         device=device,
     )
 
-    #a distinct model name keeps baseline and ESM rows separate when
-    #evaluation.py groups by (model, setting)
     model_name = config["output"].get(
         "model_name",
         "dual_branch_cnn_esm" if esm_dim is not None else "dual_branch_cnn",

@@ -1,13 +1,6 @@
 """
 Runner for the mean-pooled ESM-2 classifier.
-
-Deliberately thin: it reuses run_cnn's config loading, seeding, device
-selection, data loading, learning-curve plot, prediction writer and metric
-calculation, and src.cnn's train_model/predict. So ESM predictions land in
-exactly the same standardized format as LR and CNN, which is what the
-downstream evaluation and epitope-distance analysis consume.
-
-    python -m src.run_esm_mlp --config configs/esm_mlp_RN_hard_seed0.yaml
+python -m src.run_esm_mlp --config configs/esm_mlp_RN_hard_seed0.yaml
 """
 
 import argparse
@@ -99,9 +92,6 @@ def main():
 
     probabilities = predict(model, test_loader, device=device)
 
-    #model_name separates ESM rows from LR/CNN when evaluation groups by
-    #(model, setting); the head is in the name so the task-67 comparison
-    #shows up as two distinct models
     model_name = config["output"].get(
         "model_name", f"esm2_pooled_{model.head}"
     )

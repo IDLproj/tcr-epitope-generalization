@@ -1,21 +1,11 @@
 """
+
 Frozen ESM-2 features for TCR (CDR3-beta) and peptide sequences.
-
-Embeddings are computed once, cached to disk, and never updated during
-training. Sequences are de-duplicated before embedding, which matters a lot
-for TCR-epitope data: the same peptide typically appears in thousands of
-rows, so the number of unique sequences is far smaller than the number of
-examples.
-
 Usage
 -----
     python esm_features.py --csv data/train.csv data/val.csv data/test.csv \
         --out cache/esm2_35M.pt --model facebook/esm2_t12_35M_UR50D
 
-Then in training code:
-
-    from esm_features import load_cache
-    cache, esm_dim = load_cache("cache/esm2_35M.pt")
 """
 
 from __future__ import annotations
@@ -26,11 +16,7 @@ from pathlib import Path
 import pandas as pd
 import torch
 
-#transformers is imported lazily inside ESMEmbedder so that load_cache(),
-#which only needs torch, works on a machine without it installed
-
-
-#Embedding dim per checkpoint
+#Embedding dimension per checkpoint
 ESM_DIMS = {
     "facebook/esm2_t6_8M_UR50D": 320,
     "facebook/esm2_t12_35M_UR50D": 480,
@@ -42,8 +28,6 @@ DEFAULT_MODEL = "facebook/esm2_t12_35M_UR50D"
 
 
 class ESMEmbedder:
-    """Wraps a frozen ESM-2 model and returns per-residue embeddings."""
-
     def __init__(self, model_name=DEFAULT_MODEL, device=None, half=True):
         from transformers import AutoTokenizer, EsmModel
 
@@ -65,13 +49,6 @@ class ESMEmbedder:
 
     @torch.no_grad()
     def embed(self, sequences, batch_size=64, max_length=1022):
-        """
-        Map each sequence to a (L, dim) float16 CPU tensor, one row per
-        residue. The <cls> and <eos> vectors ESM adds are dropped so that
-        row i corresponds to residue i of the input string.
-        """
-        #str() coerces numpy string scalars (pandas can hand those back) to
-        #plain python str, so cache keys match df lookups and pickle cleanly
         unique = sorted({str(s) for s in sequences if s and not pd.isna(s)})
         out = {}
 
@@ -87,7 +64,7 @@ class ESMEmbedder:
             )
             enc = {k: v.to(self.device) for k, v in enc.items()}
 
-            hidden = self.model(**enc).last_hidden_state  # (B, T, dim)
+            hidden = self.model(**enc).last_hidden_state
 
             for i, seq in enumerate(batch):
                 length = min(len(seq), max_length)
@@ -111,7 +88,7 @@ def build_cache(
     model_name=DEFAULT_MODEL,
     batch_size=64,
 ):
-    """Embed every unique sequence across the given dataframes and save."""
+
     sequences = []
     for df in dataframes:
         for col in columns:
@@ -140,13 +117,6 @@ def build_cache(
 
 
 def load_cache(path):
-    """
-    Return (embeddings dict, embedding dim).
-
-    weights_only=False because the file is a dict of metadata plus tensors,
-    not a bare state_dict, and torch >= 2.6 defaults weights_only to True
-    and refuses it. Only load caches this repo's build_cache produced.
-    """
     blob = torch.load(path, map_location="cpu", weights_only=False)
     return blob["embeddings"], int(blob["dim"])
 

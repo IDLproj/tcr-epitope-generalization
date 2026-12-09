@@ -1,17 +1,6 @@
 """
-ESM-2 classifier: mean-pooled frozen embeddings -> MLP or linear head.
+ESM-2 classifier: mean-pooled frozen embeddings
 
-This is the ESM model the project plan describes (mean pooling, then a
-classifier on the concatenated TCR + peptide embeddings), and it is a
-separate model from the CNN rather than a modification of it.
-
-Both the Dataset and the model deliberately reuse the CNN's "tcr"/"peptide"
-batch keys, so src.cnn.train_model and src.cnn.predict work on this model
-unchanged - same early stopping, same best-weight restore, same history.
-
-Mean pooling is over real residues only: the cached embeddings carry exactly
-one row per residue (no padding, no <cls>/<eos>), so a plain .mean(0) is
-already a masked mean.
 """
 
 import numpy as np

@@ -14,6 +14,7 @@ from .encoding_cnn import (
     MAXLEN_PEP,
 )
 
+#Setting names for ablation experiments
 SETTING_NAMES = {
     None: "full",
     "peptide": "receptor_only",
@@ -22,16 +23,10 @@ SETTING_NAMES = {
 
 
 # --------------------------------------------------
-# 1. Dataset
+# Dataset
 # --------------------------------------------------
 
 class TCREpitopeDataset(Dataset):
-    """
-    Pass esm_cache/esm_dim to add frozen per-residue ESM-2 features; each
-    item then also carries "tcr_esm" (MAXLEN_B3, esm_dim) and "peptide_esm"
-    (MAXLEN_PEP, esm_dim). Leave them None for the original baseline.
-    """
-
     def __init__(self, dataframe, esm_cache=None, esm_dim=None):
         self.df = dataframe.reset_index(drop=True).copy()
 
@@ -71,14 +66,13 @@ class TCREpitopeDataset(Dataset):
 
     @staticmethod
     def _index_embeddings(series, cache):
-        """One stored embedding per unique sequence, indexed per row."""
         rows, position, index = [], {}, []
 
         for seq in series:
             if seq not in position:
                 if seq not in cache:
                     raise KeyError(
-                        f"sequence {seq!r} missing from the ESM cache; "
+                        f"sequence {seq!r} missing from the ESM cache, "
                         "rebuild the cache over every split"
                     )
                 position[seq] = len(rows)
@@ -88,11 +82,6 @@ class TCREpitopeDataset(Dataset):
         return rows, torch.tensor(index, dtype=torch.long)
 
     def _pad_esm(self, embedding, tokens, maxlen):
-        """
-        Scatter residue embeddings into the positions encode_sequence marked
-        valid (tokens != 0), leaving padding at zero. Taking the mask from
-        the tokens keeps the two views aligned.
-        """
         padded = torch.zeros(maxlen, self.esm_dim, dtype=torch.float32)
 
         valid = (tokens != 0).nonzero(as_tuple=True)[0]
@@ -127,7 +116,7 @@ class TCREpitopeDataset(Dataset):
 
 
 # --------------------------------------------------
-# 2. Sequence CNN encoder
+# Sequence CNN encoder
 # --------------------------------------------------
 
 class SequenceEncoder(nn.Module):
@@ -158,8 +147,6 @@ class SequenceEncoder(nn.Module):
             in_channels += embedding_dim
 
         if esm_dim is not None:
-            #1x1 conv compresses the frozen channels so 480/1280 ESM dims
-            #don't swamp 16 learned dims, and the main conv stays small
             self.esm_proj = nn.Sequential(
                 nn.Conv1d(esm_dim, esm_proj_dim, kernel_size=1),
                 nn.ReLU(),
@@ -190,8 +177,6 @@ class SequenceEncoder(nn.Module):
             if esm is None:
                 raise ValueError("encoder built with esm_dim but got no esm")
             projected = self.esm_proj(esm.transpose(1, 2))
-            #zero padded positions so the projection bias can't leak into
-            #the max-pool
             projected = projected * valid.unsqueeze(1).to(projected.dtype)
             features.append(projected)
 
@@ -210,7 +195,7 @@ class SequenceEncoder(nn.Module):
 
 
 # --------------------------------------------------
-# 3. Dual-branch CNN
+# Dual-branch CNN
 # --------------------------------------------------
 
 class DualBranchCNN(nn.Module):
@@ -274,11 +259,6 @@ class DualBranchCNN(nn.Module):
 # --------------------------------------------------
 
 def _unpack(batch, device):
-    """
-    Split a batch into model inputs and labels. The ESM tensors are only
-    present when the dataset was built with a cache, so this keeps the
-    loops identical for both settings.
-    """
     inputs = {
         "tcr": batch["tcr"].to(device),
         "peptide": batch["peptide"].to(device),
@@ -306,8 +286,6 @@ def train_model(
 
     criterion = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.Adam(
-        #only trainable parameters; ESM lives outside this module, so
-        #nothing frozen can reach the optimizer
         [p for p in model.parameters() if p.requires_grad],
         lr=learning_rate,
         weight_decay=weight_decay
@@ -386,7 +364,7 @@ def train_model(
 
 
 # --------------------------------------------------
-# 5. Prediction
+# Prediction
 # --------------------------------------------------
 
 @torch.no_grad()
